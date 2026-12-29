@@ -12,14 +12,36 @@ from web3 import Web3
 BOT_TOKEN   = os.getenv("BOT_TOKEN", "9202562919:AAErG7PqPAI3kRo5xDDgmZ-iekjqgLL_gI8")
 FEE_WALLET  = os.getenv("FEE_WALLET", "0x1AA3Bd5Ab3716e129AACd6579904D7C5500e03cB")
 FEE_PERCENT = Decimal("1.0")
-SEPOLIA_RPC = "https://rpc.sepolia.org"
 CHAIN_ID    = 11155111
 GAS_LIMIT   = 21000
+
+# Несколько публичных RPC — если один недоступен, пробуем следующий
+RPC_LIST = [
+    "https://ethereum-sepolia-rpc.publicnode.com",
+    "https://sepolia.drpc.org",
+    "https://1rpc.io/sepolia",
+    "https://rpc.sepolia.org",
+]
+
+# Выбираем первый рабочий RPC
+w3 = None
+for rpc in RPC_LIST:
+    try:
+        _w3 = Web3(Web3.HTTPProvider(rpc, request_kwargs={"timeout": 10}))
+        if _w3.is_connected():
+            w3 = _w3
+            logging.info("Connected to RPC: %s", rpc)
+            break
+    except Exception as e:
+        logging.warning("RPC %s failed: %s", rpc, e)
+
+if w3 is None:
+    logging.error("No RPC available — using fallback without connection check")
+    w3 = Web3(Web3.HTTPProvider(RPC_LIST[0], request_kwargs={"timeout": 10}))
 
 WEBHOOK_URL = (os.getenv("WEBHOOK_URL") or os.getenv("RENDER_EXTERNAL_URL") or "").rstrip("/")
 PORT        = int(os.getenv("PORT", "10000"))
 
-w3 = Web3(Web3.HTTPProvider(SEPOLIA_RPC))
 logging.basicConfig(
     format="%(asctime)s [%(levelname)s] %(message)s",
     level=logging.INFO,
@@ -37,8 +59,12 @@ FAUCETS = [
 # ─── Хелперы ─────────────────────────────────────────────────────
 
 def network_fee_eth() -> Decimal:
-    gp = w3.eth.gas_price
-    return Decimal(str(w3.from_wei(gp * GAS_LIMIT, "ether")))
+    try:
+        gp = w3.eth.gas_price
+        return Decimal(str(w3.from_wei(gp * GAS_LIMIT, "ether")))
+    except Exception as e:
+        logging.warning("network_fee_eth failed: %s", e)
+        return Decimal("0.000000252")
 
 
 def bot_fee_eth(amount: Decimal) -> Decimal:
@@ -62,95 +88,118 @@ def deposit_keyboard(address: str) -> InlineKeyboardMarkup:
 # ─── Команды ─────────────────────────────────────────────────────
 
 async def cmd_start(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
-    u = get_or_create_user(update.effective_user.id)
-    await update.message.reply_text(
-        f"👋 *Добро пожаловать!*\n\n"
-        f"📍 Твой адрес:\n`{u['address']}`\n\n"
-        f"*Команды:*\n"
-        f"/deposit — пополнить\n"
-        f"/balance — баланс\n"
-        f"/address — адрес\n"
-        f"/fee — комиссия\n"
-        f"/send `адрес сумма` — отправить ETH\n\n"
-        f"💸 Комиссия бота: *{FEE_PERCENT}%*",
-        parse_mode="Markdown",
-        reply_markup=deposit_keyboard(u["address"]),
-    )
+    try:
+        u = get_or_create_user(update.effective_user.id)
+        await update.message.reply_text(
+            f"👋 *Добро пожаловать!*\n\n"
+            f"📍 Твой адрес:\n`{u['address']}`\n\n"
+            f"*Команды:*\n"
+            f"/deposit — пополнить\n"
+            f"/balance — баланс\n"
+            f"/address — адрес\n"
+            f"/fee — комиссия\n"
+            f"/send `адрес сумма` — отправить ETH\n\n"
+            f"💸 Комиссия бота: *{FEE_PERCENT}%*",
+            parse_mode="Markdown",
+            reply_markup=deposit_keyboard(u["address"]),
+        )
+    except Exception as e:
+        logging.exception("cmd_start error")
+        await update.message.reply_text(f"❌ Ошибка: {e}")
 
 
 async def cmd_deposit(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
-    u = get_or_create_user(update.effective_user.id)
-    await update.message.reply_text(
-        f"💰 *Пополнение*\n\n📍 `{u['address']}`\n\n"
-        f"Скопируй адрес и вставь на кране ниже.\n"
-        f"⚠️ Sepolia — тестовая сеть.",
-        parse_mode="Markdown",
-        reply_markup=deposit_keyboard(u["address"]),
-    )
+    try:
+        u = get_or_create_user(update.effective_user.id)
+        await update.message.reply_text(
+            f"💰 *Пополнение*\n\n📍 `{u['address']}`\n\n"
+            f"Скопируй адрес и вставь на кране ниже.\n"
+            f"⚠️ Sepolia — тестовая сеть.",
+            parse_mode="Markdown",
+            reply_markup=deposit_keyboard(u["address"]),
+        )
+    except Exception as e:
+        logging.exception("cmd_deposit error")
+        await update.message.reply_text(f"❌ Ошибка: {e}")
 
 
 async def cmd_address(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
-    u = get_or_create_user(update.effective_user.id)
-    await update.message.reply_text(f"📍 `{u['address']}`", parse_mode="Markdown")
+    try:
+        u = get_or_create_user(update.effective_user.id)
+        await update.message.reply_text(f"📍 `{u['address']}`", parse_mode="Markdown")
+    except Exception as e:
+        logging.exception("cmd_address error")
+        await update.message.reply_text(f"❌ Ошибка: {e}")
 
 
 async def cmd_balance(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
-    u = get_or_create_user(update.effective_user.id)
-    bal = w3.from_wei(w3.eth.get_balance(u["address"]), "ether")
-    await update.message.reply_text(
-        f"💰 Баланс: *{bal} ETH*\n📍 `{u['address']}`",
-        parse_mode="Markdown",
-    )
+    try:
+        u = get_or_create_user(update.effective_user.id)
+        bal_wei = w3.eth.get_balance(u["address"])
+        bal = w3.from_wei(bal_wei, "ether")
+        await update.message.reply_text(
+            f"💰 Баланс: *{bal} ETH*\n📍 `{u['address']}`",
+            parse_mode="Markdown",
+        )
+    except Exception as e:
+        logging.exception("cmd_balance error")
+        await update.message.reply_text(f"❌ Ошибка проверки баланса: {e}")
 
 
 async def cmd_fee(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
-    gp = w3.eth.gas_price
-    fee = network_fee_eth()
-    await update.message.reply_text(
-        f"⛽ Gas price: `{w3.from_wei(gp, 'gwei')}` gwei\n"
-        f"• Сетевая комиссия: `{fee}` ETH\n"
-        f"💸 Комиссия бота: `{FEE_PERCENT}%`",
-        parse_mode="Markdown",
-    )
+    try:
+        gp = w3.eth.gas_price
+        fee = network_fee_eth()
+        await update.message.reply_text(
+            f"⛽ Gas price: `{w3.from_wei(gp, 'gwei')}` gwei\n"
+            f"• Сетевая комиссия: `{fee}` ETH\n"
+            f"💸 Комиссия бота: `{FEE_PERCENT}%`",
+            parse_mode="Markdown",
+        )
+    except Exception as e:
+        logging.exception("cmd_fee error")
+        await update.message.reply_text(f"❌ Ошибка: {e}")
 
 
 async def cmd_send(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
-    u = get_or_create_user(update.effective_user.id)
-
-    if len(ctx.args) != 2:
-        await update.message.reply_text(
-            "Формат: `/send <адрес> <сумма>`\nПример: `/send 0x8ba1...f44e 0.01`",
-            parse_mode="Markdown",
-        )
-        return
-
-    to_addr, amount_str = ctx.args
-    if not Web3.is_address(to_addr):
-        await update.message.reply_text("❌ Неверный адрес получателя")
-        return
-
     try:
-        amount = Decimal(amount_str)
-        if amount <= 0:
-            raise ValueError
-    except Exception:
-        await update.message.reply_text("❌ Неверная сумма")
-        return
+        u = get_or_create_user(update.effective_user.id)
 
-    net_fee = network_fee_eth()
-    my_fee  = bot_fee_eth(amount)
-    total   = amount + net_fee + my_fee
+        if len(ctx.args) != 2:
+            await update.message.reply_text(
+                "Формат: `/send <адрес> <сумма>`\nПример: `/send 0x8ba1...f44e 0.01`",
+                parse_mode="Markdown",
+            )
+            return
 
-    bal_eth = Decimal(str(w3.from_wei(w3.eth.get_balance(u["address"]), "ether")))
-    if bal_eth < total:
-        await update.message.reply_text(
-            f"❌ *Недостаточно средств*\n\n"
-            f"Баланс: `{bal_eth}` ETH\nНужно: `{total}` ETH\n\nПополнить: /deposit",
-            parse_mode="Markdown",
-        )
-        return
+        to_addr, amount_str = ctx.args
+        if not Web3.is_address(to_addr):
+            await update.message.reply_text("❌ Неверный адрес получателя")
+            return
 
-    try:
+        try:
+            amount = Decimal(amount_str)
+            if amount <= 0:
+                raise ValueError
+        except Exception:
+            await update.message.reply_text("❌ Неверная сумма")
+            return
+
+        net_fee = network_fee_eth()
+        my_fee  = bot_fee_eth(amount)
+        total   = amount + net_fee + my_fee
+
+        bal_wei = w3.eth.get_balance(u["address"])
+        bal_eth = Decimal(str(w3.from_wei(bal_wei, "ether")))
+
+        if bal_eth < total:
+            await update.message.reply_text(
+                f"❌ *Недостаточно средств*\n\n"
+                f"Баланс: `{bal_eth}` ETH\nНужно: `{total}` ETH\n\nПополнить: /deposit",
+                parse_mode="Markdown",
+            )
+            return
+
         nonce     = w3.eth.get_transaction_count(u["address"])
         gas_price = w3.eth.gas_price
 
@@ -176,34 +225,36 @@ async def cmd_send(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
             r2 = getattr(s2, "raw_transaction", None) or getattr(s2, "rawTransaction", None)
             h2 = w3.eth.send_raw_transaction(r2)
 
-    except Exception as e:
-        logging.exception("send error")
-        await update.message.reply_text(f"❌ Ошибка: {e}")
-        return
+        msg = (
+            f"✅ *Транзакция отправлена!*\n\n"
+            f"📤 Получатель: `{to_addr}`\n"
+            f"💵 Сумма: `{amount}` ETH\n"
+            f"⛽ Комиссия сети: `{net_fee}` ETH\n"
+            f"💸 Комиссия бота ({FEE_PERCENT}%): `{my_fee}` ETH\n"
+            f"📉 Итого: `{total}` ETH\n\n"
+            f"🔗 [Etherscan](https://sepolia.etherscan.io/tx/{h1.hex()})"
+        )
+        if h2:
+            msg += f"\n💼 Комиссия → `{FEE_WALLET[:6]}...{FEE_WALLET[-4:]}`"
+        await update.message.reply_text(msg, parse_mode="Markdown", disable_web_page_preview=True)
 
-    msg = (
-        f"✅ *Транзакция отправлена!*\n\n"
-        f"📤 Получатель: `{to_addr}`\n"
-        f"💵 Сумма: `{amount}` ETH\n"
-        f"⛽ Комиссия сети: `{net_fee}` ETH\n"
-        f"💸 Комиссия бота ({FEE_PERCENT}%): `{my_fee}` ETH\n"
-        f"📉 Итого: `{total}` ETH\n\n"
-        f"🔗 [Etherscan](https://sepolia.etherscan.io/tx/{h1.hex()})"
-    )
-    if h2:
-        msg += f"\n💼 Комиссия → `{FEE_WALLET[:6]}...{FEE_WALLET[-4:]}`"
-    await update.message.reply_text(msg, parse_mode="Markdown", disable_web_page_preview=True)
+    except Exception as e:
+        logging.exception("cmd_send error")
+        await update.message.reply_text(f"❌ Ошибка отправки: {e}")
 
 
 async def on_callback(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
-    q = update.callback_query
-    await q.answer()
-    if q.data.startswith("copy:"):
-        addr = q.data.split(":", 1)[1]
-        await q.message.reply_text(
-            f"📋 Адрес:\n`{addr}`\n\nНажми на него — скопируется.",
-            parse_mode="Markdown",
-        )
+    try:
+        q = update.callback_query
+        await q.answer()
+        if q.data.startswith("copy:"):
+            addr = q.data.split(":", 1)[1]
+            await q.message.reply_text(
+                f"📋 Адрес:\n`{addr}`\n\nНажми на него — скопируется.",
+                parse_mode="Markdown",
+            )
+    except Exception as e:
+        logging.exception("on_callback error")
 
 
 async def cmd_health(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
@@ -214,13 +265,12 @@ async def cmd_health(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
 
 def main():
     logging.info("Starting bot...")
-    logging.info("RPC connected: %s", w3.is_connected())
     logging.info("FEE_WALLET: %s", FEE_WALLET)
     logging.info("WEBHOOK_URL: %s", WEBHOOK_URL or "(not set)")
     logging.info("PORT: %s", PORT)
 
     if not WEBHOOK_URL:
-        raise SystemExit("❌ WEBHOOK_URL не задан. Добавь переменную окружения WEBHOOK_URL.")
+        raise SystemExit("❌ WEBHOOK_URL не задан")
 
     app = Application.builder().token(BOT_TOKEN).build()
     app.add_handler(CommandHandler("start",   cmd_start))
