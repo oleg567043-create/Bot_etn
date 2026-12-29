@@ -16,7 +16,6 @@ SEPOLIA_RPC = "https://rpc.sepolia.org"
 CHAIN_ID    = 11155111
 GAS_LIMIT   = 21000
 
-# Render сам подставляет RENDER_EXTERNAL_URL — используем его, если WEBHOOK_URL не задан
 WEBHOOK_URL = (os.getenv("WEBHOOK_URL") or os.getenv("RENDER_EXTERNAL_URL") or "").rstrip("/")
 PORT        = int(os.getenv("PORT", "10000"))
 
@@ -233,7 +232,6 @@ def main():
     app.add_handler(CommandHandler("health",  cmd_health))
     app.add_handler(CallbackQueryHandler(on_callback))
 
-    # ⚠️ run_webhook — СИНХРОННЫЙ. Без await!
     app.run_webhook(
         listen="0.0.0.0",
         port=PORT,
